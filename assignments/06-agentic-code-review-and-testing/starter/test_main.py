@@ -50,8 +50,13 @@ def test_compute_streak_consecutive_days_ending_today():
     assert compute_streak(["2026-09-20", "2026-09-21", "2026-09-22"], TODAY) == 3
 
 
-def test_compute_streak_zero_without_checkin_today():
-    assert compute_streak(["2026-09-20", "2026-09-21"], TODAY) == 0
+def test_compute_streak_grace_when_today_not_checked_in_yet():
+    # The day isn't over: yesterday's run still counts until a whole day is missed.
+    assert compute_streak(["2026-09-20", "2026-09-21"], TODAY) == 2
+
+
+def test_compute_streak_zero_after_a_fully_missed_day():
+    assert compute_streak(["2026-09-19", "2026-09-20"], TODAY) == 0
 
 
 def test_compute_streak_stops_at_gap():
@@ -75,7 +80,12 @@ def test_streak_endpoint(pinned_today):
     hid = _habit_with_checkins(["2026-09-19", "2026-09-20", "2026-09-21", "2026-09-22"])
     r = client.get(f"/habits/{hid}/streak")
     assert r.status_code == 200
-    assert r.json() == {"habit_id": hid, "streak": 4}
+    assert r.json() == {
+        "habit_id": hid,
+        "as_of": "2026-09-22",
+        "streak": 4,
+        "checked_in_today": True,
+    }
 
 
 def test_streak_endpoint_no_checkins(pinned_today):
@@ -85,9 +95,27 @@ def test_streak_endpoint_no_checkins(pinned_today):
     assert r.json()["streak"] == 0
 
 
-def test_streak_endpoint_broken_by_missed_today(pinned_today):
+def test_streak_endpoint_not_yet_checked_in_today(pinned_today):
     hid = _habit_with_checkins(["2026-09-20", "2026-09-21"])
+    body = client.get(f"/habits/{hid}/streak").json()
+    assert body["streak"] == 2 and body["checked_in_today"] is False
+
+
+def test_streak_endpoint_broken_by_missed_day(pinned_today):
+    hid = _habit_with_checkins(["2026-09-19", "2026-09-20"])
     assert client.get(f"/habits/{hid}/streak").json()["streak"] == 0
+
+
+def test_streak_uses_callers_local_date(pinned_today):
+    # Server says 2026-09-22, but it's already 2026-09-23 for the user (e.g. Istanbul).
+    hid = _habit_with_checkins(["2026-09-21", "2026-09-22", "2026-09-23"])
+    body = client.get(f"/habits/{hid}/streak", params={"as_of": "2026-09-23"}).json()
+    assert body == {"habit_id": hid, "as_of": "2026-09-23", "streak": 3, "checked_in_today": True}
+
+
+def test_streak_rejects_malformed_as_of(pinned_today):
+    hid = _habit_with_checkins([])
+    assert client.get(f"/habits/{hid}/streak", params={"as_of": "tomorrow"}).status_code == 422
 
 
 def test_streak_unknown_habit_404():

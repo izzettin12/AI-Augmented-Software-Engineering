@@ -17,7 +17,7 @@ from contextlib import closing
 from datetime import date, timedelta
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel
 
 DB_PATH = Path(__file__).parent / "habits.db"
@@ -97,20 +97,26 @@ def today() -> date:
     return date.today()
 
 
-def compute_streak(days: list[str], as_of: date) -> int:
-    """Count consecutive days ending at ``as_of`` that have a check-in.
-
-    Duplicate and unparseable ``day`` values are ignored. If there is no check-in
-    on ``as_of`` itself, the streak is 0.
-    """
+def _checked_days(days: list[str]) -> set[date]:
     checked: set[date] = set()
     for d in days:
         try:
             checked.add(date.fromisoformat(d))
         except ValueError:
             continue
+    return checked
+
+
+def compute_streak(days: list[str], as_of: date) -> int:
+    """Count consecutive days with a check-in, ending at ``as_of``.
+
+    Grace rule: if ``as_of`` itself has no check-in *yet*, the run ending yesterday
+    still counts (the day isn't over). A streak only breaks once a whole day is missed.
+    Duplicate and unparseable ``day`` values are ignored.
+    """
+    checked = _checked_days(days)
+    current = as_of if as_of in checked else as_of - timedelta(days=1)
     streak = 0
-    current = as_of
     while current in checked:
         streak += 1
         current -= timedelta(days=1)
@@ -118,10 +124,24 @@ def compute_streak(days: list[str], as_of: date) -> int:
 
 
 @app.get("/habits/{habit_id}/streak")
-def get_streak(habit_id: int):
+def get_streak(
+    habit_id: int,
+    as_of: date | None = Query(
+        default=None,
+        description="The caller's local date (YYYY-MM-DD). Defaults to the server's date; "
+        "pass it so users in other time zones get the right streak around midnight.",
+    ),
+):
+    day = as_of or today()
     with closing(get_db()) as conn:
         habit = conn.execute("SELECT id FROM habits WHERE id = ?", (habit_id,)).fetchone()
         if habit is None:
             raise HTTPException(status_code=404, detail="unknown habit")
         rows = conn.execute("SELECT day FROM checkins WHERE habit_id = ?", (habit_id,)).fetchall()
-    return {"habit_id": habit_id, "streak": compute_streak([r["day"] for r in rows], today())}
+    checked = [r["day"] for r in rows]
+    return {
+        "habit_id": habit_id,
+        "as_of": day.isoformat(),
+        "streak": compute_streak(checked, day),
+        "checked_in_today": day in _checked_days(checked),
+    }
