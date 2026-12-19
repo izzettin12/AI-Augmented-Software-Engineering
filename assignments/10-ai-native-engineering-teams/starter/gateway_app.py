@@ -1,59 +1,123 @@
-"""AI-Native Teams — gateway + routing skeleton for Week 10.
+"""AI-Native Teams — gateway + routing for Week 10.
 
-Two LLM tasks of different difficulty, both routed through ONE gateway function so you
-can swap/route models in one place. Fill in the routing TODOs.
+Two LLM tasks of different difficulty, both routed through ONE gateway function
+(`call_model`) so models can be swapped, logged, priced and failed-over in one place.
 
-Uses LiteLLM (https://docs.litellm.ai) as an OpenAI-compatible gateway across providers.
-You may point EASY_MODEL at a local Ollama model and HARD_MODEL at a hosted one.
+Default setup (configurable with env vars, never hardcode keys):
+    EASY_MODEL     = ollama/llama3.2:3b         local, $0, fast enough for sentiment
+    HARD_MODEL     = gemini/gemini-2.5-flash    hosted, stronger, priced per token
+    FALLBACK_MODEL = ollama/llama3.1:8b         local, used if the primary errors
 
 Setup:
     pip install -r requirements.txt
-    export OPENAI_API_KEY=...        # or whatever your chosen providers need
+    ollama pull llama3.2:3b && ollama pull llama3.1:8b
+    set GEMINI_API_KEY=...   (Windows)   /   export GEMINI_API_KEY=...   (mac/Linux)
 Run:
-    python gateway_app.py
+    python gateway_app.py          # two demo calls
+    python measure.py              # 10 inputs per task -> results.md / results.csv
 """
+from __future__ import annotations
+
+import os
 import time
+from dataclasses import dataclass, field
 
 import litellm
 
-# TODO: choose real model ids for your providers (see litellm docs for the prefixes).
-EASY_MODEL = "ollama/llama3.1:8b"      # cheap/fast
-HARD_MODEL = "gpt-4o-mini"             # stronger
-FALLBACK_MODEL = "ollama/llama3.1:8b"  # used if the primary errors
+EASY_MODEL = os.environ.get("EASY_MODEL", "ollama/llama3.2:3b")
+HARD_MODEL = os.environ.get("HARD_MODEL", "gemini/gemini-2.5-flash")
+FALLBACK_MODEL = os.environ.get("FALLBACK_MODEL", "ollama/llama3.1:8b")
+TIMEOUT_SECONDS = float(os.environ.get("LLM_TIMEOUT", "60"))
+
+# Routing table: task name -> primary model. One place to change policy.
+ROUTES = {"easy": EASY_MODEL, "hard": HARD_MODEL}
 
 
-def call_model(model: str, prompt: str) -> str:
-    """Single choke point for all model calls — route, log, and fall back here."""
+@dataclass
+class CallResult:
+    text: str
+    model_requested: str
+    model_used: str
+    fell_back: bool
+    latency_s: float
+    cost_usd: float
+    errors: list[str] = field(default_factory=list)
+
+
+class AllModelsFailed(RuntimeError):
+    pass
+
+
+def _completion(model: str, prompt: str):
+    return litellm.completion(
+        model=model,
+        messages=[{"role": "user", "content": prompt}],
+        timeout=TIMEOUT_SECONDS,
+        temperature=0,
+    )
+
+
+def _cost(model: str, resp) -> float:
+    """Cost from LiteLLM's provider price map. Local (ollama/*) models cost $0."""
+    if model.startswith("ollama/"):
+        return 0.0
     try:
-        resp = litellm.completion(
-            model=model,
-            messages=[{"role": "user", "content": prompt}],
-            timeout=60,
+        return float(litellm.completion_cost(completion_response=resp) or 0.0)
+    except Exception:  # noqa: BLE001  (unknown model in the price map)
+        return 0.0
+
+
+def call_model(model: str, prompt: str, *, _is_fallback: bool = False) -> CallResult:
+    """Single choke point for all model calls: call, price, and fall back on failure.
+
+    Loop guard: at most ONE fallback hop, and never "fall back" to the same model that
+    just failed. If the fallback also fails, raise AllModelsFailed with both errors.
+    """
+    started = time.perf_counter()
+    try:
+        resp = _completion(model, prompt)
+        text = resp["choices"][0]["message"]["content"].strip()
+        return CallResult(
+            text=text, model_requested=model, model_used=model, fell_back=False,
+            latency_s=time.perf_counter() - started, cost_usd=_cost(model, resp),
         )
-        return resp["choices"][0]["message"]["content"].strip()
-    except Exception as exc:  # noqa: BLE001
-        # TODO: on failure, fall back to FALLBACK_MODEL (guard against infinite loops).
-        raise
+    except Exception as exc:  # noqa: BLE001  (timeouts, rate limits, auth, provider down)
+        error = f"{model}: {type(exc).__name__}: {exc}"[:300]
+        if _is_fallback or model == FALLBACK_MODEL:
+            raise AllModelsFailed(error) from exc
+        print(f"[gateway] primary failed ({error}); falling back to {FALLBACK_MODEL}")
+        try:
+            result = call_model(FALLBACK_MODEL, prompt, _is_fallback=True)
+        except AllModelsFailed as exc2:
+            raise AllModelsFailed(f"{error} | fallback {exc2}") from exc2
+        result.model_requested = model
+        result.fell_back = True
+        result.errors.insert(0, error)
+        result.latency_s = time.perf_counter() - started  # include the failed attempt
+        return result
 
 
-def route(task: str, prompt: str) -> str:
-    """TODO: pick EASY_MODEL for the easy task and HARD_MODEL for the hard task."""
-    model = EASY_MODEL  # TODO: change based on `task`
-    started = time.time()
-    out = call_model(model, prompt)
-    print(f"[{task}] model={model} latency={time.time() - started:.2f}s")
-    return out
+def route(task: str, prompt: str) -> CallResult:
+    """Task-aware routing: easy work goes to the cheap model, hard work to the strong one."""
+    if task not in ROUTES:
+        raise ValueError(f"unknown task {task!r}; expected one of {sorted(ROUTES)}")
+    result = call_model(ROUTES[task], prompt)
+    print(
+        f"[{task}] requested={result.model_requested} used={result.model_used} "
+        f"fallback={result.fell_back} latency={result.latency_s:.2f}s cost=${result.cost_usd:.6f}"
+    )
+    return result
 
 
 # --- The two tasks -----------------------------------------------------------------
-def classify_sentiment(review: str) -> str:  # EASY
+def classify_sentiment(review: str) -> CallResult:  # EASY
     return route("easy", f"Reply with one word (positive/negative/neutral): {review}")
 
 
-def explain_bug(code: str) -> str:  # HARD
+def explain_bug(code: str) -> CallResult:  # HARD
     return route("hard", f"Explain the bug in this code and suggest a fix:\n{code}")
 
 
 if __name__ == "__main__":
-    print(classify_sentiment("This product totally changed my morning routine!"))
-    print(explain_bug("def avg(xs): return sum(xs) / len(xs)  # crashes on []"))
+    print(classify_sentiment("This product totally changed my morning routine!").text)
+    print(explain_bug("def avg(xs): return sum(xs) / len(xs)  # crashes on []").text)
