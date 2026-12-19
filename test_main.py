@@ -119,3 +119,42 @@ def test_blank_tag_returns_422():
     for blank in ["", "   "]:
         r = client.get("/recipes", params={"tag": blank})
         assert r.status_code == 422
+
+
+# --- Ingredient scaling: GET /recipes/{id}/scaled?factor=... ---
+
+
+def test_scaled_doubles_leading_quantities():
+    rid = _make_recipe("Bread", ["200 g flour", "2 eggs", "salt"])
+    r = client.get(f"/recipes/{rid}/scaled", params={"factor": 2})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["id"] == rid
+    assert body["title"] == "Bread"
+    assert body["ingredients"] == ["400 g flour", "4 eggs", "salt"]
+
+
+def test_scaled_fractional_factor_and_decimal_quantity():
+    rid = _make_recipe("Sauce", ["1.5 cups milk", "3 tbsp butter"])
+    r = client.get(f"/recipes/{rid}/scaled", params={"factor": 0.5})
+    assert r.status_code == 200
+    assert r.json()["ingredients"] == ["0.75 cups milk", "1.5 tbsp butter"]
+
+
+def test_scaled_does_not_modify_stored_recipe():
+    rid = _make_recipe("Cake", ["100 g sugar"])
+    client.get(f"/recipes/{rid}/scaled", params={"factor": 3})
+    assert client.get(f"/recipes/{rid}").json()["ingredients"] == ["100 g sugar"]
+
+
+def test_scaled_invalid_factor_422():
+    rid = _make_recipe("Tea", ["1 bag tea"])
+    for bad in ["0", "-2", "abc"]:
+        r = client.get(f"/recipes/{rid}/scaled", params={"factor": bad})
+        assert r.status_code == 422, bad
+    assert client.get(f"/recipes/{rid}/scaled").status_code == 422
+
+
+def test_scaled_unknown_recipe_404():
+    r = client.get("/recipes/999999999/scaled", params={"factor": 2})
+    assert r.status_code == 404

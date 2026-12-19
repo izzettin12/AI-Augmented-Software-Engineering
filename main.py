@@ -11,6 +11,7 @@ Test:
     pytest
 """
 import json
+import re
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -136,3 +137,37 @@ def shopping_list(ids: str = Query(..., description="Comma-separated recipe ids,
                 seen.add(key)
                 items.append(name)
     return {"recipe_ids": recipe_ids, "ingredients": items}
+
+
+_LEADING_NUMBER = re.compile(r"^\s*(\d+(?:\.\d+)?)(.*)$", re.DOTALL)
+
+
+def _format_quantity(value: float) -> str:
+    """Render 400.0 as "400" and 1.25 as "1.25" (at most 2 decimals)."""
+    text = f"{value:.2f}".rstrip("0").rstrip(".")
+    return text or "0"
+
+
+def _scale_ingredient(ingredient: str, factor: float) -> str:
+    """Scale a leading quantity, e.g. "200 g flour" * 2 -> "400 g flour".
+
+    Ingredients without a leading number (e.g. "salt") are returned unchanged.
+    """
+    match = _LEADING_NUMBER.match(ingredient)
+    if match is None:
+        return ingredient
+    quantity, rest = match.groups()
+    return _format_quantity(float(quantity) * factor) + rest
+
+
+@app.get("/recipes/{recipe_id}/scaled")
+def scaled_recipe(recipe_id: int, factor: float = Query(..., gt=0)):
+    """Return the recipe with each ingredient's leading quantity multiplied by `factor`.
+
+    - `factor` must be a positive number (422 otherwise); 404 for an unknown recipe.
+    - Only a leading integer/decimal is scaled; other ingredients are left as-is.
+    """
+    recipe = get_recipe(recipe_id)
+    recipe["ingredients"] = [_scale_ingredient(i, factor) for i in recipe["ingredients"]]
+    recipe["factor"] = factor
+    return recipe
