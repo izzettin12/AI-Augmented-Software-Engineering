@@ -78,5 +78,39 @@ def test_checkin_rejects_impossible_date(day):
 
 def test_checkin_accepts_leap_day():
     hid = client.post("/habits", json={"name": "Swim"}).json()["id"]
-    r = client.post(f"/habits/{hid}/checkin", json={"day": "2028-02-29"})
+    r = client.post(f"/habits/{hid}/checkin", json={"day": "2024-02-29"})
     assert r.status_code == 200
+
+
+# ---- fixes from manual review ------------------------------------------------
+
+
+def _new_habit():
+    return client.post("/habits", json={"name": "Review fixes"}).json()["id"]
+
+
+def test_non_ascii_digits_get_the_format_error():
+    hid = _new_habit()
+    r = client.post(f"/habits/{hid}/checkin", json={"day": "٢٠٢٦-٠٩-٢٢"})
+    assert r.status_code == 422
+    assert "YYYY-MM-DD" in r.json()["detail"][0]["msg"]
+
+
+def test_future_day_rejected():
+    hid = _new_habit()
+    r = client.post(f"/habits/{hid}/checkin", json={"day": "9999-12-31"})
+    assert r.status_code == 422
+    assert "future" in r.json()["detail"][0]["msg"]
+
+
+def test_duplicate_checkin_same_day_is_409_and_not_stored_twice():
+    hid = _new_habit()
+    assert client.post(f"/habits/{hid}/checkin", json={"day": "2026-09-22"}).status_code == 200
+    r = client.post(f"/habits/{hid}/checkin", json={"day": "2026-09-22"})
+    assert r.status_code == 409
+    assert client.get(f"/habits/{hid}/checkins").json() == ["2026-09-22"]
+
+
+@pytest.mark.parametrize("name", ["\u200b", " \ufeff ", "\u200b\u200c"])
+def test_invisible_only_name_rejected(name):
+    assert client.post("/habits", json={"name": name}).status_code == 422

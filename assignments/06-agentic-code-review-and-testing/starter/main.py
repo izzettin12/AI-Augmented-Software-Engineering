@@ -14,8 +14,9 @@ Test:
 
 import re
 import sqlite3
+import unicodedata
 from contextlib import closing
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -51,7 +52,16 @@ init_db()
 
 
 MAX_NAME_LENGTH = 100
-DAY_PATTERN = re.compile(r"\d{4}-\d{2}-\d{2}")
+# [0-9], not \d: \d also matches Arabic-Indic and other Unicode digits.
+DAY_PATTERN = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+# Allow one day ahead of the server's date so users east of the server's timezone
+# can check in on their own "today".
+MAX_DAYS_AHEAD = 1
+
+
+def _visible(text: str) -> str:
+    """Drop invisible format characters (zero-width space, BOM, ...) and trim."""
+    return "".join(ch for ch in text if unicodedata.category(ch) != "Cf").strip()
 
 
 class HabitIn(BaseModel):
@@ -61,7 +71,7 @@ class HabitIn(BaseModel):
     @classmethod
     def name_not_blank(cls, value: str) -> str:
         name = value.strip()
-        if not name:
+        if not _visible(name):
             raise ValueError("habit name must not be empty or whitespace")
         if len(name) > MAX_NAME_LENGTH:
             raise ValueError(f"habit name must be at most {MAX_NAME_LENGTH} characters")
@@ -81,6 +91,8 @@ class CheckinIn(BaseModel):
             date.fromisoformat(value)
         except ValueError:
             raise ValueError(f"day {value!r} is not a real calendar date") from None
+        if date.fromisoformat(value) > date.today() + timedelta(days=MAX_DAYS_AHEAD):
+            raise ValueError(f"day {value!r} is in the future; you can only check in for past days")
         return value
 
 
@@ -105,6 +117,13 @@ def add_checkin(habit_id: int, checkin: CheckinIn):
         habit = conn.execute("SELECT id FROM habits WHERE id = ?", (habit_id,)).fetchone()
         if habit is None:
             raise HTTPException(status_code=404, detail="unknown habit")
+        already = conn.execute(
+            "SELECT 1 FROM checkins WHERE habit_id = ? AND day = ?", (habit_id, checkin.day)
+        ).fetchone()
+        if already is not None:
+            raise HTTPException(
+                status_code=409, detail=f"habit {habit_id} is already checked in for {checkin.day}"
+            )
         conn.execute("INSERT INTO checkins (habit_id, day) VALUES (?, ?)", (habit_id, checkin.day))
         conn.commit()
     return {"habit_id": habit_id, "day": checkin.day}
