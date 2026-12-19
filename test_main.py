@@ -119,3 +119,129 @@ def test_blank_tag_returns_422():
     for blank in ["", "   "]:
         r = client.get("/recipes", params={"tag": blank})
         assert r.status_code == 422
+
+
+# --- Ingredient scaling: GET /recipes/{id}/scaled?factor=... ---
+
+
+def test_scaled_doubles_leading_quantities():
+    rid = _make_recipe("Bread", ["200 g flour", "2 eggs", "salt"])
+    r = client.get(f"/recipes/{rid}/scaled", params={"factor": 2})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["id"] == rid
+    assert body["title"] == "Bread"
+    assert body["ingredients"] == ["400 g flour", "4 eggs", "salt"]
+
+
+def test_scaled_fractional_factor_and_decimal_quantity():
+    rid = _make_recipe("Sauce", ["1.5 cups milk", "3 tbsp butter"])
+    r = client.get(f"/recipes/{rid}/scaled", params={"factor": 0.5})
+    assert r.status_code == 200
+    assert r.json()["ingredients"] == ["0.75 cups milk", "1.5 tbsp butter"]
+
+
+def test_scaled_does_not_modify_stored_recipe():
+    rid = _make_recipe("Cake", ["100 g sugar"])
+    client.get(f"/recipes/{rid}/scaled", params={"factor": 3})
+    assert client.get(f"/recipes/{rid}").json()["ingredients"] == ["100 g sugar"]
+
+
+def test_scaled_invalid_factor_422():
+    rid = _make_recipe("Tea", ["1 bag tea"])
+    for bad in ["0", "-2", "abc"]:
+        r = client.get(f"/recipes/{rid}/scaled", params={"factor": bad})
+        assert r.status_code == 422, bad
+    assert client.get(f"/recipes/{rid}/scaled").status_code == 422
+
+
+def test_scaled_unknown_recipe_404():
+    r = client.get("/recipes/999999999/scaled", params={"factor": 2})
+    assert r.status_code == 404
+
+
+# --- Ingredient scaling v2 regressions (critic round 1) ---
+
+
+def _scaled(ingredients, factor):
+    rid = _make_recipe("Scale me", ingredients)
+    r = client.get(f"/recipes/{rid}/scaled", params={"factor": factor})
+    assert r.status_code == 200, r.text
+    return r.json()["ingredients"]
+
+
+def test_scaled_fractions():
+    assert _scaled(["1/2 tsp salt"], 2) == ["1 tsp salt"]
+    assert _scaled(["1/2 tsp salt"], 0.5) == ["1/4 tsp salt"]
+    assert _scaled(["3/4 cup oil"], 3) == ["2 1/4 cup oil"]
+
+
+def test_scaled_mixed_numbers():
+    assert _scaled(["1 1/2 cups sugar"], 2) == ["3 cups sugar"]
+    assert _scaled(["2 1/4 cups flour"], 2) == ["4 1/2 cups flour"]
+
+
+def test_scaled_ranges():
+    assert _scaled(["2-3 eggs"], 2) == ["4-6 eggs"]
+    assert _scaled(["2 - 3 eggs"], 2) == ["4 - 6 eggs"]
+    assert _scaled(["2–3 eggs"], 0.5) == ["1–1.5 eggs"]
+    assert _scaled(["1/2-1 tsp chili"], 2) == ["1-2 tsp chili"]
+
+
+def test_scaled_tiny_results_never_round_to_zero():
+    assert _scaled(["1 cup milk", "1 egg"], 0.01) == ["0.01 cup milk", "0.01 egg"]
+    assert _scaled(["1/8 tsp salt"], 0.01) == ["0.0012 tsp salt"]
+
+
+def test_scaled_unsupported_formats_are_left_unchanged():
+    unchanged = ["salt", "two eggs", "½ cup milk", "1½ cups flour", "1 ½ cups flour",
+                 "1,5 l water", "1/0 cup nonsense"]
+    assert _scaled(unchanged, 2) == unchanged
+
+
+def test_scaled_factor_bounds_422():
+    rid = _make_recipe("Bounds", ["1 cup water"])
+    for bad in ["100.01", "1e9", "1e308", "1e400", "inf", "-inf", "nan", "0.009"]:
+        r = client.get(f"/recipes/{rid}/scaled", params={"factor": bad})
+        assert r.status_code == 422, bad
+    for ok, expected in [("100", "100 cup water"), ("0.01", "0.01 cup water")]:
+        r = client.get(f"/recipes/{rid}/scaled", params={"factor": ok})
+        assert r.status_code == 200, ok
+        assert r.json()["ingredients"] == [expected]
+
+
+# --- Ingredient scaling v3 regressions (critic round 2) ---
+
+
+def test_scaled_numbers_glued_to_words_or_symbols_are_left_unchanged():
+    unchanged = ["6-inch tortilla", "350°F oven", "1-2-3 mix", "2% milk", "2x4 board"]
+    assert _scaled(unchanged, 2) == unchanged
+
+
+def test_scaled_leading_count_before_glued_size_still_scales():
+    assert _scaled(["2 6-inch tortillas"], 2) == ["4 6-inch tortillas"]
+    assert _scaled(["200g flour", "2tbsp oil"], 2) == ["400g flour", "4tbsp oil"]
+
+
+def test_scaled_factor_one_is_exact_identity():
+    ingredients = ["1/3 cup oil", "007 eggs", "1.50 l water", "2 1/4 cups flour", "2-3 eggs"]
+    assert _scaled(ingredients, 1) == ingredients
+
+
+def test_scaled_common_fractions_stay_fractions():
+    assert _scaled(["1/3 cup oil"], 2) == ["2/3 cup oil"]
+    assert _scaled(["1/2 tsp salt"], 3) == ["1 1/2 tsp salt"]
+    assert _scaled(["1 1/2 cups milk"], 0.5) == ["3/4 cups milk"]
+    assert _scaled(["1/4 tsp pepper"], 0.5) == ["1/8 tsp pepper"]
+    # Not a common fraction -> decimal; decimal inputs stay decimal.
+    assert _scaled(["1/3 cup sugar"], 0.5) == ["0.17 cup sugar"]
+    assert _scaled(["1.5 cups milk"], 0.5) == ["0.75 cups milk"]
+
+
+def test_scaled_range_ends_never_collapse():
+    assert _scaled(["1 1/2-2 cups flour"], 0.01) == ["0.015-0.02 cups flour"]
+    assert _scaled(["10-11 g yeast"], 0.01) == ["0.1-0.11 g yeast"]
+
+
+def test_scaled_scientific_notation_left_unchanged():
+    assert _scaled(["1e3 g flour", "2E2 ml water"], 2) == ["1e3 g flour", "2E2 ml water"]
