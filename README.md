@@ -13,6 +13,8 @@ uvicorn main:app --reload   # http://localhost:8000  (UI at /, docs at /docs)
 ## Endpoints
 - `POST /recipes` `{ "title": ..., "ingredients": [...], "tags": [...] }`
 - `GET /recipes`, `GET /recipes/{id}`
+- `GET /recipes?tag=breakfast` — only recipes with that tag (case-insensitive, surrounding
+  whitespace ignored); unknown tag → `[]`; blank `tag` → 422
 
 ## Parallel work with git worktrees
 ```bash

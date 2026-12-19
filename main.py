@@ -80,10 +80,16 @@ def create_recipe(recipe: RecipeIn):
 
 
 @app.get("/recipes")
-def list_recipes():
+def list_recipes(tag: str | None = None):
     with closing(get_db()) as conn:
         rows = conn.execute("SELECT * FROM recipes ORDER BY id").fetchall()
-    return [_row_to_recipe(r) for r in rows]
+    recipes = [_row_to_recipe(r) for r in rows]
+    if tag is None:
+        return recipes
+    wanted = tag.strip().casefold()
+    if not wanted:
+        raise HTTPException(status_code=422, detail="tag must not be blank")
+    return [r for r in recipes if any(t.strip().casefold() == wanted for t in r["tags"])]
 
 
 @app.get("/recipes/{recipe_id}")
