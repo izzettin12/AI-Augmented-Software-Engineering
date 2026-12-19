@@ -15,7 +15,7 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
@@ -93,3 +93,40 @@ def get_recipe(recipe_id: int):
     if row is None:
         raise HTTPException(status_code=404, detail="unknown recipe")
     return _row_to_recipe(row)
+
+
+@app.get("/shopping-list")
+def shopping_list(ids: str = Query(..., description="Comma-separated recipe ids, e.g. 1,2,3")):
+    """Merge the ingredients of the given recipes into one de-duplicated list.
+
+    - Recipes are processed in the order their ids are given; duplicate ids are ignored.
+    - Ingredients are de-duplicated case-insensitively, ignoring surrounding whitespace;
+      the first-seen spelling (stripped) and first-seen order are kept. Blank ones are dropped.
+    - 422 if `ids` is empty or contains anything that isn't a positive integer.
+    - 404 listing the unknown ids if any id doesn't exist.
+    """
+    parts = [p.strip() for p in ids.split(",")]
+    if not parts or any(not (p.isascii() and p.isdigit()) for p in parts):
+        raise HTTPException(status_code=422, detail="ids must be a comma-separated list of integers")
+    recipe_ids = list(dict.fromkeys(int(p) for p in parts))
+
+    with closing(get_db()) as conn:
+        placeholders = ",".join("?" * len(recipe_ids))
+        rows = conn.execute(
+            f"SELECT * FROM recipes WHERE id IN ({placeholders})", recipe_ids
+        ).fetchall()
+    by_id = {r["id"]: _row_to_recipe(r) for r in rows}
+    missing = [rid for rid in recipe_ids if rid not in by_id]
+    if missing:
+        raise HTTPException(status_code=404, detail={"message": "unknown recipe ids", "ids": missing})
+
+    seen: set[str] = set()
+    items: list[str] = []
+    for rid in recipe_ids:
+        for ingredient in by_id[rid]["ingredients"]:
+            name = ingredient.strip()
+            key = name.casefold()
+            if name and key not in seen:
+                seen.add(key)
+                items.append(name)
+    return {"recipe_ids": recipe_ids, "ingredients": items}
