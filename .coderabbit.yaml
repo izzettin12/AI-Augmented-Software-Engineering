@@ -1,0 +1,8 @@
+# CodeRabbit config: review PRs into the week branches too, not only the default branch.
+reviews:
+  profile: assertive
+  auto_review:
+    enabled: true
+    base_branches: [".*"]
+  path_filters:
+    - "assignments/06-agentic-code-review-and-testing/**"

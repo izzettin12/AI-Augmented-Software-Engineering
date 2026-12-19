@@ -1,0 +1,19 @@
+[tool.black]
+line-length = 100
+target-version = ["py312"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+# E/W pycodestyle, F pyflakes (unused imports/vars, undefined names), I import order,
+# B bugbear (mutable defaults, etc.), UP pyupgrade, S bandit-style security checks.
+select = ["E", "W", "F", "I", "B", "UP", "S"]
+ignore = ["B008"]  # FastAPI's Depends()/Query() defaults are intentional
+
+[tool.ruff.lint.per-file-ignores]
+"test_*.py" = ["S101"]  # assert is how pytest works
+
+[tool.pytest.ini_options]
+addopts = "-q"
