@@ -172,13 +172,13 @@ def _scaled(ingredients, factor):
 
 def test_scaled_fractions():
     assert _scaled(["1/2 tsp salt"], 2) == ["1 tsp salt"]
-    assert _scaled(["1/2 tsp salt"], 0.5) == ["0.25 tsp salt"]
-    assert _scaled(["3/4 cup oil"], 3) == ["2.25 cup oil"]
+    assert _scaled(["1/2 tsp salt"], 0.5) == ["1/4 tsp salt"]
+    assert _scaled(["3/4 cup oil"], 3) == ["2 1/4 cup oil"]
 
 
 def test_scaled_mixed_numbers():
     assert _scaled(["1 1/2 cups sugar"], 2) == ["3 cups sugar"]
-    assert _scaled(["2 1/4 cups flour"], 1) == ["2.25 cups flour"]
+    assert _scaled(["2 1/4 cups flour"], 2) == ["4 1/2 cups flour"]
 
 
 def test_scaled_ranges():
@@ -208,3 +208,40 @@ def test_scaled_factor_bounds_422():
         r = client.get(f"/recipes/{rid}/scaled", params={"factor": ok})
         assert r.status_code == 200, ok
         assert r.json()["ingredients"] == [expected]
+
+
+# --- Ingredient scaling v3 regressions (critic round 2) ---
+
+
+def test_scaled_numbers_glued_to_words_or_symbols_are_left_unchanged():
+    unchanged = ["6-inch tortilla", "350°F oven", "1-2-3 mix", "2% milk", "2x4 board"]
+    assert _scaled(unchanged, 2) == unchanged
+
+
+def test_scaled_leading_count_before_glued_size_still_scales():
+    assert _scaled(["2 6-inch tortillas"], 2) == ["4 6-inch tortillas"]
+    assert _scaled(["200g flour", "2tbsp oil"], 2) == ["400g flour", "4tbsp oil"]
+
+
+def test_scaled_factor_one_is_exact_identity():
+    ingredients = ["1/3 cup oil", "007 eggs", "1.50 l water", "2 1/4 cups flour", "2-3 eggs"]
+    assert _scaled(ingredients, 1) == ingredients
+
+
+def test_scaled_common_fractions_stay_fractions():
+    assert _scaled(["1/3 cup oil"], 2) == ["2/3 cup oil"]
+    assert _scaled(["1/2 tsp salt"], 3) == ["1 1/2 tsp salt"]
+    assert _scaled(["1 1/2 cups milk"], 0.5) == ["3/4 cups milk"]
+    assert _scaled(["1/4 tsp pepper"], 0.5) == ["1/8 tsp pepper"]
+    # Not a common fraction -> decimal; decimal inputs stay decimal.
+    assert _scaled(["1/3 cup sugar"], 0.5) == ["0.17 cup sugar"]
+    assert _scaled(["1.5 cups milk"], 0.5) == ["0.75 cups milk"]
+
+
+def test_scaled_range_ends_never_collapse():
+    assert _scaled(["1 1/2-2 cups flour"], 0.01) == ["0.015-0.02 cups flour"]
+    assert _scaled(["10-11 g yeast"], 0.01) == ["0.1-0.11 g yeast"]
+
+
+def test_scaled_scientific_notation_left_unchanged():
+    assert _scaled(["1e3 g flour", "2E2 ml water"], 2) == ["1e3 g flour", "2E2 ml water"]
