@@ -158,3 +158,53 @@ def test_scaled_invalid_factor_422():
 def test_scaled_unknown_recipe_404():
     r = client.get("/recipes/999999999/scaled", params={"factor": 2})
     assert r.status_code == 404
+
+
+# --- Ingredient scaling v2 regressions (critic round 1) ---
+
+
+def _scaled(ingredients, factor):
+    rid = _make_recipe("Scale me", ingredients)
+    r = client.get(f"/recipes/{rid}/scaled", params={"factor": factor})
+    assert r.status_code == 200, r.text
+    return r.json()["ingredients"]
+
+
+def test_scaled_fractions():
+    assert _scaled(["1/2 tsp salt"], 2) == ["1 tsp salt"]
+    assert _scaled(["1/2 tsp salt"], 0.5) == ["0.25 tsp salt"]
+    assert _scaled(["3/4 cup oil"], 3) == ["2.25 cup oil"]
+
+
+def test_scaled_mixed_numbers():
+    assert _scaled(["1 1/2 cups sugar"], 2) == ["3 cups sugar"]
+    assert _scaled(["2 1/4 cups flour"], 1) == ["2.25 cups flour"]
+
+
+def test_scaled_ranges():
+    assert _scaled(["2-3 eggs"], 2) == ["4-6 eggs"]
+    assert _scaled(["2 - 3 eggs"], 2) == ["4 - 6 eggs"]
+    assert _scaled(["2–3 eggs"], 0.5) == ["1–1.5 eggs"]
+    assert _scaled(["1/2-1 tsp chili"], 2) == ["1-2 tsp chili"]
+
+
+def test_scaled_tiny_results_never_round_to_zero():
+    assert _scaled(["1 cup milk", "1 egg"], 0.01) == ["0.01 cup milk", "0.01 egg"]
+    assert _scaled(["1/8 tsp salt"], 0.01) == ["0.0012 tsp salt"]
+
+
+def test_scaled_unsupported_formats_are_left_unchanged():
+    unchanged = ["salt", "two eggs", "½ cup milk", "1½ cups flour", "1 ½ cups flour",
+                 "1,5 l water", "1/0 cup nonsense"]
+    assert _scaled(unchanged, 2) == unchanged
+
+
+def test_scaled_factor_bounds_422():
+    rid = _make_recipe("Bounds", ["1 cup water"])
+    for bad in ["100.01", "1e9", "1e308", "1e400", "inf", "-inf", "nan", "0.009"]:
+        r = client.get(f"/recipes/{rid}/scaled", params={"factor": bad})
+        assert r.status_code == 422, bad
+    for ok, expected in [("100", "100 cup water"), ("0.01", "0.01 cup water")]:
+        r = client.get(f"/recipes/{rid}/scaled", params={"factor": ok})
+        assert r.status_code == 200, ok
+        assert r.json()["ingredients"] == [expected]

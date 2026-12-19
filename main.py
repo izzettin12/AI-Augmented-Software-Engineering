@@ -13,7 +13,9 @@ Test:
 import json
 import re
 import sqlite3
+import unicodedata
 from contextlib import closing
+from fractions import Fraction
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query
@@ -139,35 +141,100 @@ def shopping_list(ids: str = Query(..., description="Comma-separated recipe ids,
     return {"recipe_ids": recipe_ids, "ingredients": items}
 
 
-_LEADING_NUMBER = re.compile(r"^\s*(\d+(?:\.\d+)?)(.*)$", re.DOTALL)
+MIN_FACTOR = 0.01
+MAX_FACTOR = 100
+
+# One quantity: a mixed number ("1 1/2"), a fraction ("1/2"), or an integer/decimal ("2", "1.5").
+_QTY = r"\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?"
+# A leading quantity, optionally a range ("2-3", "2 - 3", "2–3"), then the rest of the text.
+_LEADING_QUANTITY = re.compile(
+    rf"^(?P<lead>\s*)(?P<low>{_QTY})(?:(?P<sep>\s*[-–]\s*)(?P<high>{_QTY}))?(?P<rest>.*)$",
+    re.DOTALL,
+)
 
 
-def _format_quantity(value: float) -> str:
-    """Render 400.0 as "400" and 1.25 as "1.25" (at most 2 decimals)."""
-    text = f"{value:.2f}".rstrip("0").rstrip(".")
-    return text or "0"
+def _parse_quantity(text: str) -> Fraction | None:
+    """Parse "2", "1.5", "1/2" or "1 1/2" exactly; None for a zero denominator."""
+    parts = text.split()
+    total = Fraction(0)
+    for part in parts:
+        if "/" in part:
+            num, den = part.split("/")
+            if int(den) == 0:
+                return None
+            total += Fraction(int(num), int(den))
+        else:
+            total += Fraction(part)
+    return total
 
 
-def _scale_ingredient(ingredient: str, factor: float) -> str:
-    """Scale a leading quantity, e.g. "200 g flour" * 2 -> "400 g flour".
+def _format_quantity(value: Fraction) -> str:
+    """Render a scaled quantity as a plain decimal.
 
-    Ingredients without a leading number (e.g. "salt") are returned unchanged.
+    Whole numbers have no decimals ("400"); otherwise up to 2 decimals ("0.75"). Values that
+    would round to 0 at 2 decimals keep 2 significant digits instead ("0.005"), so a
+    non-zero quantity never turns into "0".
     """
-    match = _LEADING_NUMBER.match(ingredient)
-    if match is None:
+    if value.denominator == 1:
+        return str(value.numerator)
+    places = 2
+    while round(value, places) == 0:
+        places += 1
+    if places > 2:
+        places += 1  # two significant digits
+    return f"{float(round(value, places)):.{places}f}".rstrip("0").rstrip(".")
+
+
+def _looks_unsupported(rest: str) -> bool:
+    """True if the text after the parsed number means we'd misread the quantity.
+
+    E.g. "1,5 l" (comma decimal), "1½ cups" / "1 ½ cups" (Unicode fraction), "1/0 cup".
+    """
+    if rest[:1].isdigit() or rest[:1] in "/.,":
+        return True
+    first = rest.lstrip()[:1]
+    return bool(first) and not first.isascii() and unicodedata.numeric(first, None) is not None
+
+
+def _scale_ingredient(ingredient: str, factor: Fraction) -> str:
+    """Scale the leading quantity (or range) of an ingredient string.
+
+    "200 g flour" x2 -> "400 g flour"; "1/2 tsp salt" x2 -> "1 tsp salt";
+    "1 1/2 cups sugar" x2 -> "3 cups sugar"; "2-3 eggs" x2 -> "4-6 eggs".
+    Ingredients without a leading quantity in a supported format are returned unchanged.
+    """
+    match = _LEADING_QUANTITY.match(ingredient)
+    if match is None or _looks_unsupported(match["rest"]):
         return ingredient
-    quantity, rest = match.groups()
-    return _format_quantity(float(quantity) * factor) + rest
+    low = _parse_quantity(match["low"])
+    high = _parse_quantity(match["high"]) if match["high"] else None
+    if low is None or (match["high"] and high is None):
+        return ingredient
+    scaled = match["lead"] + _format_quantity(low * factor)
+    if high is not None:
+        scaled += match["sep"] + _format_quantity(high * factor)
+    return scaled + match["rest"]
 
 
 @app.get("/recipes/{recipe_id}/scaled")
-def scaled_recipe(recipe_id: int, factor: float = Query(..., gt=0)):
+def scaled_recipe(
+    recipe_id: int,
+    factor: float = Query(..., ge=MIN_FACTOR, le=MAX_FACTOR, allow_inf_nan=False),
+):
     """Return the recipe with each ingredient's leading quantity multiplied by `factor`.
 
-    - `factor` must be a positive number (422 otherwise); 404 for an unknown recipe.
-    - Only a leading integer/decimal is scaled; other ingredients are left as-is.
+    - `factor` must be a number from 0.01 to 100 (422 otherwise, including inf/nan); 404 for
+      an unknown recipe. The stored recipe is not changed.
+    - Supported leading quantities: integers ("2"), decimals ("1.5"), fractions ("1/2"),
+      mixed numbers ("1 1/2") and ranges of those ("2-3", "2 - 3", "2–3").
+    - Results are written as decimals ("1/2" x3 -> "1.5"), up to 2 places; tiny values keep
+      2 significant digits so they never become "0".
+    - Anything else is returned unchanged: no leading number ("salt", "a pinch of salt"),
+      number words ("two eggs"), Unicode fractions ("½ cup", "1½ cups"), comma decimals
+      ("1,5 l") and zero denominators ("1/0 cup"). Units and plurals are not adjusted.
     """
     recipe = get_recipe(recipe_id)
-    recipe["ingredients"] = [_scale_ingredient(i, factor) for i in recipe["ingredients"]]
+    exact = Fraction(str(factor))
+    recipe["ingredients"] = [_scale_ingredient(i, exact) for i in recipe["ingredients"]]
     recipe["factor"] = factor
     return recipe
