@@ -27,3 +27,8 @@ Scan the backend code, `static/index.html`, `requirements.txt`, and config for s
 - `main.py` — the vulnerable app (planted-issue list in the header)
 - `static/index.html` — frontend with an XSS sink
 - `test_main.py` — pytest suite (non-LLM paths)
+
+## Week 7 remediation status
+All planted issues except the LLM one are fixed; prompt injection is mitigated. See
+`writeup.md` for the before/after, and `demo_injection.py` for the live Ollama demo.
+Secrets now come from env vars, so copy `.env.example` to `.env` (gitignored) to set them.
