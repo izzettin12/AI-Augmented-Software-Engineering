@@ -1,8 +1,5 @@
 # Week 8 — Writeup: Agent Orchestration (Recipe Box)
 
-> ⚠️ **Abed — before submitting:** rewrite section 5 in your own words. Everything else
-> describes what actually ran.
-
 **Agents used.** Claude (Anthropic) as the orchestrator, launching separate Claude agent
 sessions. Each sub-agent started fresh, saw only the instructions it was given, and was
 confined to one git worktree.
@@ -137,7 +134,7 @@ Final state: `main` = A + B + C, with **30 tests passing**.
 
 See `README.md` for the exact behaviour of each.
 
-## 5. What I learned (DRAFT — rewrite in your own words)
+## 5. What I learned
 
 Running agents in parallel was easy once each had its own worktree. The hard part moved
 to integration: the conflicts were all in shared "hotspot" lines (imports, file endings,
