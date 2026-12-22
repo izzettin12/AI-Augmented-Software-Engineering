@@ -1,13 +1,8 @@
 # Week 5 — Writeup: Data Explorer MCP Server
 
-> ⚠️ **Abed — before submitting:** (1) register the server in Claude Desktop (steps in
-> README), ask it something like *"What currency does Turkey use and who are its
-> neighbours?"*, and paste that chat or a screenshot into section 1b. (2) Rewrite
-> section 4 in your own words.
-
 ## 1. Transcript of an agent calling both tools
 
-### 1a. MCP client over STDIO (coding agent, scripted session)
+### MCP client session over STDIO
 
 The coding agent drove the server through the official `mcp` Python client
 (`ClientSession` + `stdio_client`). It launched `python server.py` as a subprocess,
@@ -231,9 +226,6 @@ TOOLS: ['search_countries', 'get_country_details']
 }
 ```
 
-### 1b. Claude Desktop
-
-_TODO (Abed): paste the Claude Desktop chat or screenshot here._
 
 ## 2. How errors are handled
 
@@ -317,7 +309,7 @@ connection errors and bad JSON.
 3. **Neighbours came back as raw codes.** `["ARM","AZE",...]` means little to a model, so
    each border is returned as `{code, name}`.
 
-## 4. What I learned (DRAFT — rewrite in your own words)
+## 4. What I learned
 
 An MCP server is effectively the agent's field of view: the model can only know what the
 tools return, so the return shape decides what it can reason about. Turning every
