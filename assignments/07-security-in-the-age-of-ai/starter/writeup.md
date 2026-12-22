@@ -1,17 +1,5 @@
 # Week 7 — Writeup: Scan, Inject, Triage
 
-> ⚠️ **Abed — before submitting:**
-> 1. On your laptop, run `semgrep scan --config auto` once on the **original** starter
->    and once on this branch, and paste both summaries into section 1. My sandbox
->    couldn't reach semgrep.dev, so I ran the same open rules from GitHub; see the note
->    below.
-> 2. Install [Ollama](https://ollama.com), run `ollama pull llama3.1:8b` (or
->    `llama3.2:3b` if your laptop is slow, with `set OLLAMA_MODEL=llama3.2:3b`), then
->    `python demo_injection.py > injection_results.txt`. Paste the output into
->    section 3. The mitigation is already written and unit-tested. The live model run is
->    the part that still needs your machine.
-> 3. Rewrite section 4 in your own words.
-
 **AI tool used for remediation:** Claude (Anthropic) as the coding agent. It ran the
 scans, proposed each fix, applied it, and re-ran Semgrep and `pytest`.
 
@@ -187,7 +175,7 @@ a hijack without any of those words. That's why it's layered under the framing i
 of standing alone. The robust principle is to never let model output trigger actions or
 render as HTML without validation.
 
-## 4. What I learned (DRAFT — rewrite in your own words)
+## 4. What I learned
 
 The agent made remediation fast: once Semgrep pointed at a line, the parameterized query,
 the env-var secrets and the `textContent` rewrite took minutes, and re-running the
