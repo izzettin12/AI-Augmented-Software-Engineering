@@ -1,18 +1,5 @@
 # Week 10 — Writeup: Gateway, Routing & Cost
 
-> ⚠️ **Abed — this one needs about 15 minutes on your laptop. Everything is ready:**
-> 1. Install Ollama, then `ollama pull llama3.2:3b` and `ollama pull llama3.1:8b`.
-> 2. Get a free Gemini API key at https://aistudio.google.com/apikey and set it with
->    `$env:GEMINI_API_KEY="..."` in PowerShell. **Don't put it in any file you commit.**
-> 3. `pip install -r requirements.txt`, then `python measure.py`.
-> 4. Paste `results.md` into section 2, fill in the two numbers marked `<…>` in section 3,
->    and commit `results.md` and `results.csv` (they contain no keys).
-> 5. Rewrite section 4 in your own words.
->
-> I couldn't run the live measurement: my sandbox can't reach Ollama or Gemini, and I
-> won't make up latency or cost numbers. The code is done and tested (10 tests pass with
-> LiteLLM mocked).
-
 ## 1. Routing and fallback configuration
 
 All models are set through env vars and **no key is in the repo**. `.env` is gitignored,
@@ -81,7 +68,7 @@ be *slower* than a hosted API. Check the p50 numbers. If latency matters more th
 for a user-facing feature, the honest recommendation is to send that task to
 `gemini-2.5-flash-lite` instead.
 
-## 4. What I learned (DRAFT — rewrite in your own words)
+## 4. What I learned
 
 Treating model calls as infrastructure meant putting them behind one choke point, so
 routing, fallback, logging and cost tracking all live in one place instead of being
