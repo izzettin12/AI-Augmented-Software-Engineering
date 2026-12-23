@@ -45,6 +45,16 @@ def init_db() -> None:
                 day      TEXT NOT NULL,
                 FOREIGN KEY (habit_id) REFERENCES habits (id)
             )""")
+        # The database, not a check-then-insert, guarantees one check-in per habit per
+        # day (two concurrent requests could both pass a SELECT before either INSERTs).
+        # An older DB that already holds duplicates keeps working without the index.
+        try:
+            conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS ux_checkins_habit_day"
+                " ON checkins (habit_id, day)"
+            )
+        except sqlite3.IntegrityError:
+            pass
         conn.commit()
 
 
@@ -59,9 +69,32 @@ DAY_PATTERN = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 MAX_DAYS_AHEAD = 1
 
 
+# Unicode "Default_Ignorable_Code_Point" ranges that are not in category Cf
+# (e.g. U+034F COMBINING GRAPHEME JOINER, Hangul fillers, variation selectors).
+_IGNORABLE_RANGES = (
+    (0x034F, 0x034F),
+    (0x115F, 0x1160),
+    (0x17B4, 0x17B5),
+    (0x180B, 0x180F),
+    (0x3164, 0x3164),
+    (0xFE00, 0xFE0F),
+    (0xFFA0, 0xFFA0),
+    (0x1D173, 0x1D17A),
+    (0xE0100, 0xE01EF),
+)
+
+
+def _invisible(ch: str) -> bool:
+    if unicodedata.category(ch) == "Cf" or ch.isspace():
+        return True
+    cp = ord(ch)
+    return any(lo <= cp <= hi for lo, hi in _IGNORABLE_RANGES)
+
+
 def _visible(text: str) -> str:
-    """Drop invisible format characters (zero-width space, BOM, ...) and trim."""
-    return "".join(ch for ch in text if unicodedata.category(ch) != "Cf").strip()
+    """Drop invisible characters (format characters such as zero-width space, and other
+    default-ignorables such as U+034F). Visible combining marks are kept."""
+    return "".join(ch for ch in text if not _invisible(ch)).strip()
 
 
 class HabitIn(BaseModel):
@@ -120,12 +153,18 @@ def add_checkin(habit_id: int, checkin: CheckinIn):
         already = conn.execute(
             "SELECT 1 FROM checkins WHERE habit_id = ? AND day = ?", (habit_id, checkin.day)
         ).fetchone()
+        duplicate = HTTPException(
+            status_code=409, detail=f"habit {habit_id} is already checked in for {checkin.day}"
+        )
         if already is not None:
-            raise HTTPException(
-                status_code=409, detail=f"habit {habit_id} is already checked in for {checkin.day}"
+            raise duplicate
+        try:
+            conn.execute(
+                "INSERT INTO checkins (habit_id, day) VALUES (?, ?)", (habit_id, checkin.day)
             )
-        conn.execute("INSERT INTO checkins (habit_id, day) VALUES (?, ?)", (habit_id, checkin.day))
-        conn.commit()
+            conn.commit()
+        except sqlite3.IntegrityError:  # lost a race with a concurrent identical request
+            raise duplicate from None
     return {"habit_id": habit_id, "day": checkin.day}
 
 

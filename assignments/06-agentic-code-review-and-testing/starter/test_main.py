@@ -111,6 +111,27 @@ def test_duplicate_checkin_same_day_is_409_and_not_stored_twice():
     assert client.get(f"/habits/{hid}/checkins").json() == ["2026-09-22"]
 
 
-@pytest.mark.parametrize("name", ["\u200b", " \ufeff ", "\u200b\u200c"])
+@pytest.mark.parametrize("name", ["\u200b", " \ufeff ", "\u200b\u200c", "\u034f", "\u3164"])
 def test_invisible_only_name_rejected(name):
     assert client.post("/habits", json={"name": name}).status_code == 422
+
+
+# ---- fixes from CodeRabbit review ---------------------------------------------
+
+
+def test_name_with_visible_combining_mark_is_kept():
+    r = client.post("/habits", json={"name": "Cafe\u0301 visit"})
+    assert r.status_code == 200 and r.json()["name"] == "Cafe\u0301 visit"
+
+
+def test_database_rejects_duplicate_checkin_even_if_app_check_is_bypassed():
+    # Simulates the race: insert directly twice, the second must hit the unique index.
+    import sqlite3
+
+    import main
+
+    hid = client.post("/habits", json={"name": "Race"}).json()["id"]
+    with sqlite3.connect(main.DB_PATH) as conn:
+        conn.execute("INSERT INTO checkins (habit_id, day) VALUES (?, ?)", (hid, "2026-09-20"))
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("INSERT INTO checkins (habit_id, day) VALUES (?, ?)", (hid, "2026-09-20"))
