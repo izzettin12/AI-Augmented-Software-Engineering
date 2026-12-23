@@ -30,4 +30,9 @@ export async function initDb() {
   await db.exec(
     "CREATE INDEX IF NOT EXISTS idx_rsvps_event_id ON rsvps(event_id);"
   );
+  // Secret token handed only to the person who created the RSVP; required to change
+  // or delete it. ADD COLUMN IF NOT EXISTS upgrades databases created before this fix.
+  await db.exec(
+    "ALTER TABLE rsvps ADD COLUMN IF NOT EXISTS edit_token uuid NOT NULL DEFAULT gen_random_uuid();"
+  );
 }

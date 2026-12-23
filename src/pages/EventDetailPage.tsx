@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useRouter } from "@/router";
+import { Link } from "@/router";
 import {
   fetchEvent,
   fetchRsvps,
@@ -7,6 +7,9 @@ import {
   deleteRsvp,
   type EventRow,
   type Rsvp,
+  type MyRsvp,
+  loadMyRsvp,
+  saveMyRsvp,
 } from "@/lib/api";
 import { formatDateTime, isPast, spotsRemaining, isValidEmail } from "@/lib/format";
 import {
@@ -35,7 +38,7 @@ export function EventDetailPage({ id }: { id: string }) {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
-  const [myRsvpId, setMyRsvpId] = useState("");
+  const [mine, setMine] = useState<MyRsvp | null>(null);
 
   const refresh = async () => {
     try {
@@ -55,7 +58,7 @@ export function EventDetailPage({ id }: { id: string }) {
     setFieldErrors({});
     setSubmitError("");
     setSuccessMsg("");
-    setMyRsvpId(sessionStorage.getItem(`rsvp_${id}`) ?? "");
+    setMine(loadMyRsvp(id));
     refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
@@ -82,9 +85,10 @@ export function EventDetailPage({ id }: { id: string }) {
         attendeeName: form.attendeeName.trim(),
         attendeeEmail: form.attendeeEmail.trim().toLowerCase(),
         status,
+        editToken: mine?.edit_token,
       });
-      setMyRsvpId(rsvp.id);
-      sessionStorage.setItem(`rsvp_${id}`, rsvp.id);
+      setMine(rsvp);
+      saveMyRsvp(id, rsvp);
       setSuccessMsg(
         status === "yes"
           ? "You're going. See you there!"
@@ -99,13 +103,13 @@ export function EventDetailPage({ id }: { id: string }) {
   };
 
   const handleRemoveRsvp = async () => {
-    if (!myRsvpId) return;
+    if (!mine) return;
     setSubmitting(true);
     setSubmitError("");
     try {
-      await deleteRsvp(id, myRsvpId);
-      sessionStorage.removeItem(`rsvp_${id}`);
-      setMyRsvpId("");
+      await deleteRsvp(id, mine.id, mine.edit_token);
+      saveMyRsvp(id, null);
+      setMine(null);
       setSuccessMsg("Your RSVP has been removed.");
       await refresh();
     } catch (err) {
@@ -138,7 +142,8 @@ export function EventDetailPage({ id }: { id: string }) {
   const remaining = spotsRemaining(event.capacity, yesCount);
   const isFull = remaining === 0;
   const past = isPast(event.starts_at);
-  const myRsvp = rsvps.find((r) => r.id === myRsvpId) ?? null;
+  // Only trust the stored RSVP if it still exists on the server.
+  const myRsvp = mine && rsvps.some((r) => r.id === mine.id) ? mine : null;
   const goingRsvps = rsvps.filter((r) => r.status === "yes");
 
   return (
@@ -319,10 +324,7 @@ export function EventDetailPage({ id }: { id: string }) {
                     .join("")
                     .toUpperCase()}
                 </span>
-                <div>
-                  <p className="text-sm font-medium text-slate-800">{r.attendee_name}</p>
-                  <p className="text-xs text-slate-500">{r.attendee_email}</p>
-                </div>
+                <p className="text-sm font-medium text-slate-800">{r.attendee_name}</p>
               </li>
             ))}
           </ul>

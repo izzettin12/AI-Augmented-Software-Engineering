@@ -15,7 +15,6 @@
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.3.14",
-    "@supabase/supabase-js": "^2.57.4",
     "express": "^4.21.2",
     "lucide-react": "^0.446.0",
     "react": "^18.3.1",

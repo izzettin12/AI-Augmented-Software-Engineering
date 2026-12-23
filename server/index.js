@@ -83,7 +83,7 @@ api.post("/events/:id/rsvps", async (req, res, next) => {
 
 api.delete("/events/:id/rsvps/:rsvpId", async (req, res, next) => {
   try {
-    res.json(await deleteRsvp(req.params.id, req.params.rsvpId));
+    res.json(await deleteRsvp(req.params.id, req.params.rsvpId, req.get("X-RSVP-Token")));
   } catch (err) {
     next(err);
   }
@@ -92,6 +92,9 @@ api.delete("/events/:id/rsvps/:rsvpId", async (req, res, next) => {
 app.use("/api", api);
 
 app.use((err, _req, res, _next) => {
+  if (err.type === "entity.parse.failed") {
+    return res.status(400).json({ error: "The request body is not valid JSON." });
+  }
   if (err instanceof ApiError) {
     return res.status(err.status).json({ error: err.message });
   }
@@ -105,7 +108,9 @@ app.get("*", (_req, res) => {
   res.sendFile(path.join(dist, "index.html"));
 });
 
-const port = process.env.PORT || 3000;
+// Must match the dev proxy target in vite.config.ts (Bolt generated 3000 here and 3001
+// there, so `npm run dev` could not reach the API outside Bolt).
+const port = process.env.PORT || 3001;
 
 initDb()
   .then(() => {

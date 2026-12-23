@@ -39,9 +39,12 @@ export async function getEvent(id) {
   return res.rows[0] || null;
 }
 
+// Public list: names and statuses only. Emails and edit tokens are private to the
+// person who RSVP'd and are never returned here.
 export async function listRsvps(eventId) {
   const res = await db.query(
-    "SELECT * FROM rsvps WHERE event_id = $1 ORDER BY created_at ASC",
+    `SELECT id, attendee_name, status, created_at
+     FROM rsvps WHERE event_id = $1 ORDER BY created_at ASC`,
     [eventId]
   );
   return res.rows;
@@ -167,10 +170,18 @@ export async function upsertRsvp(eventId, body) {
   const { name, email, status } = validateRsvpInput(body);
 
   const existingRes = await db.query(
-    "SELECT id, status FROM rsvps WHERE event_id = $1 AND attendee_email = $2",
+    "SELECT id, status, edit_token FROM rsvps WHERE event_id = $1 AND attendee_email = $2",
     [eventId, email]
   );
   const existing = existingRes.rows[0];
+
+  // Knowing someone's email must not let you change their RSVP.
+  if (existing && String(body.editToken ?? "") !== existing.edit_token) {
+    throw new ApiError(
+      "Someone has already RSVP'd with this email. You can only change an RSVP from the browser it was made in.",
+      409
+    );
+  }
 
   if (status === "yes" && event.yes_count >= event.capacity) {
     const alreadyYes = existing && existing.status === "yes";
@@ -195,13 +206,16 @@ export async function upsertRsvp(eventId, body) {
   return res.rows[0];
 }
 
-export async function deleteRsvp(eventId, rsvpId) {
+export async function deleteRsvp(eventId, rsvpId, editToken) {
   assertUuid(eventId, "RSVP");
   if (!UUID_RE.test(rsvpId)) throw new ApiError("RSVP not found.", 404);
+  if (!UUID_RE.test(String(editToken ?? ""))) {
+    throw new ApiError("You can only remove your own RSVP.", 403);
+  }
   const res = await db.query(
-    "DELETE FROM rsvps WHERE id = $1 AND event_id = $2 RETURNING id",
-    [rsvpId, eventId]
+    "DELETE FROM rsvps WHERE id = $1 AND event_id = $2 AND edit_token = $3 RETURNING id",
+    [rsvpId, eventId, editToken]
   );
-  if (!res.rows.length) throw new ApiError("RSVP not found.", 404);
+  if (!res.rows.length) throw new ApiError("RSVP not found or not yours.", 404);
   return res.rows[0];
 }

@@ -12,14 +12,19 @@ export interface EventRow {
   yes_count: number | string;
 }
 
+/** Public view of an RSVP (no email, no edit token). */
 export interface Rsvp {
   id: string;
-  event_id: string;
   attendee_name: string;
-  attendee_email: string;
   status: "yes" | "no";
   created_at: string;
-  updated_at: string;
+}
+
+/** What the server returns only to the person who submitted the RSVP. */
+export interface MyRsvp extends Rsvp {
+  event_id: string;
+  attendee_email: string;
+  edit_token: string;
 }
 
 export interface EventInput {
@@ -62,11 +67,34 @@ export const deleteEvent = (id: string) =>
   request<{ id: string }>(`/events/${id}`, { method: "DELETE" });
 export const submitRsvp = (
   eventId: string,
-  input: { attendeeName: string; attendeeEmail: string; status: "yes" | "no" }
+  input: { attendeeName: string; attendeeEmail: string; status: "yes" | "no"; editToken?: string }
 ) =>
-  request<Rsvp>(`/events/${eventId}/rsvps`, {
+  request<MyRsvp>(`/events/${eventId}/rsvps`, {
     method: "POST",
     body: JSON.stringify(input),
   });
-export const deleteRsvp = (eventId: string, rsvpId: string) =>
-  request<{ id: string }>(`/events/${eventId}/rsvps/${rsvpId}`, { method: "DELETE" });
+export const deleteRsvp = (eventId: string, rsvpId: string, editToken: string) =>
+  request<{ id: string }>(`/events/${eventId}/rsvps/${rsvpId}`, {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json", "X-RSVP-Token": editToken },
+  });
+
+// The submitter's own RSVP (including its private edit token) is kept in this browser.
+const myKey = (eventId: string) => `rsvp_${eventId}`;
+export function loadMyRsvp(eventId: string): MyRsvp | null {
+  try {
+    const raw = localStorage.getItem(myKey(eventId));
+    const parsed = raw ? JSON.parse(raw) : null;
+    return parsed && typeof parsed.edit_token === "string" ? (parsed as MyRsvp) : null;
+  } catch {
+    return null;
+  }
+}
+export function saveMyRsvp(eventId: string, rsvp: MyRsvp | null) {
+  try {
+    if (rsvp) localStorage.setItem(myKey(eventId), JSON.stringify(rsvp));
+    else localStorage.removeItem(myKey(eventId));
+  } catch {
+    /* storage unavailable: the RSVP still works, it just can't be edited later */
+  }
+}
