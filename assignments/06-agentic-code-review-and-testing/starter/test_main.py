@@ -121,3 +121,25 @@ def test_streak_rejects_malformed_as_of(pinned_today):
 def test_streak_unknown_habit_404():
     r = client.get("/habits/99999/streak")
     assert r.status_code == 404
+
+
+# ---- fixes from CodeRabbit review ---------------------------------------------
+
+
+def test_compute_streak_at_date_min_does_not_overflow():
+    assert compute_streak([], date.min) == 0
+    assert compute_streak(["0001-01-01"], date.min) == 1
+    assert compute_streak(["0001-01-01", "0001-01-02"], date(1, 1, 2)) == 2
+    assert compute_streak(["0001-01-01"], date(1, 1, 2)) == 1  # grace day
+
+
+@pytest.mark.parametrize("as_of", ["0", "2026-09-22T00:00:00", "20260922", "2026-02-30"])
+def test_streak_rejects_non_iso_as_of(pinned_today, as_of):
+    hid = _habit_with_checkins([])
+    assert client.get(f"/habits/{hid}/streak", params={"as_of": as_of}).status_code == 422
+
+
+def test_streak_as_of_date_min_returns_zero(pinned_today):
+    hid = _habit_with_checkins([])
+    r = client.get(f"/habits/{hid}/streak", params={"as_of": "0001-01-01"})
+    assert r.status_code == 200 and r.json()["streak"] == 0
