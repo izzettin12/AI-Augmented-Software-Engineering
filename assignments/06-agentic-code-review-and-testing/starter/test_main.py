@@ -123,6 +123,94 @@ def test_streak_unknown_habit_404():
     assert r.status_code == 404
 
 
+def _error_messages(response):
+    return " ".join(err["msg"] for err in response.json()["detail"])
+
+
+@pytest.mark.parametrize("name", ["", "   ", "\t\n"])
+def test_create_habit_rejects_blank_name(name):
+    r = client.post("/habits", json={"name": name})
+    assert r.status_code == 422
+    assert "must not be empty" in _error_messages(r)
+
+
+def test_create_habit_rejects_missing_name():
+    r = client.post("/habits", json={})
+    assert r.status_code == 422
+
+
+def test_create_habit_rejects_too_long_name():
+    r = client.post("/habits", json={"name": "x" * 101})
+    assert r.status_code == 422
+    assert "at most 100 characters" in _error_messages(r)
+
+
+def test_create_habit_strips_whitespace():
+    r = client.post("/habits", json={"name": "  Meditate  "})
+    assert r.status_code == 200
+    assert r.json()["name"] == "Meditate"
+
+
+@pytest.mark.parametrize(
+    "day",
+    ["", "yesterday", "22-09-2026", "2026/09/22", "20260922", "2026-9-22", "2026-09-22T10:00"],
+)
+def test_checkin_rejects_malformed_day(day):
+    hid = client.post("/habits", json={"name": "Walk"}).json()["id"]
+    r = client.post(f"/habits/{hid}/checkin", json={"day": day})
+    assert r.status_code == 422
+    assert "YYYY-MM-DD" in _error_messages(r)
+    assert client.get(f"/habits/{hid}/checkins").json() == []
+
+
+@pytest.mark.parametrize("day", ["2026-02-30", "2026-13-01", "2025-02-29"])
+def test_checkin_rejects_impossible_date(day):
+    hid = client.post("/habits", json={"name": "Journal"}).json()["id"]
+    r = client.post(f"/habits/{hid}/checkin", json={"day": day})
+    assert r.status_code == 422
+    assert "not a real calendar date" in _error_messages(r)
+
+
+def test_checkin_accepts_leap_day():
+    hid = client.post("/habits", json={"name": "Swim"}).json()["id"]
+    r = client.post(f"/habits/{hid}/checkin", json={"day": "2024-02-29"})
+    assert r.status_code == 200
+
+
+# ---- fixes from manual review ------------------------------------------------
+
+
+def _new_habit():
+    return client.post("/habits", json={"name": "Review fixes"}).json()["id"]
+
+
+def test_non_ascii_digits_get_the_format_error():
+    hid = _new_habit()
+    r = client.post(f"/habits/{hid}/checkin", json={"day": "٢٠٢٦-٠٩-٢٢"})
+    assert r.status_code == 422
+    assert "YYYY-MM-DD" in r.json()["detail"][0]["msg"]
+
+
+def test_future_day_rejected():
+    hid = _new_habit()
+    r = client.post(f"/habits/{hid}/checkin", json={"day": "9999-12-31"})
+    assert r.status_code == 422
+    assert "future" in r.json()["detail"][0]["msg"]
+
+
+def test_duplicate_checkin_same_day_is_409_and_not_stored_twice():
+    hid = _new_habit()
+    assert client.post(f"/habits/{hid}/checkin", json={"day": "2026-09-22"}).status_code == 200
+    r = client.post(f"/habits/{hid}/checkin", json={"day": "2026-09-22"})
+    assert r.status_code == 409
+    assert client.get(f"/habits/{hid}/checkins").json() == ["2026-09-22"]
+
+
+@pytest.mark.parametrize("name", ["\u200b", " \ufeff ", "\u200b\u200c", "\u034f", "\u3164"])
+def test_invisible_only_name_rejected(name):
+    assert client.post("/habits", json={"name": name}).status_code == 422
+
+
 # ---- fixes from CodeRabbit review ---------------------------------------------
 
 
@@ -143,3 +231,21 @@ def test_streak_as_of_date_min_returns_zero(pinned_today):
     hid = _habit_with_checkins([])
     r = client.get(f"/habits/{hid}/streak", params={"as_of": "0001-01-01"})
     assert r.status_code == 200 and r.json()["streak"] == 0
+
+
+def test_name_with_visible_combining_mark_is_kept():
+    r = client.post("/habits", json={"name": "Cafe\u0301 visit"})
+    assert r.status_code == 200 and r.json()["name"] == "Cafe\u0301 visit"
+
+
+def test_database_rejects_duplicate_checkin_even_if_app_check_is_bypassed():
+    # Simulates the race: insert directly twice, the second must hit the unique index.
+    import sqlite3
+
+    import main
+
+    hid = client.post("/habits", json={"name": "Race"}).json()["id"]
+    with sqlite3.connect(main.DB_PATH) as conn:
+        conn.execute("INSERT INTO checkins (habit_id, day) VALUES (?, ?)", (hid, "2026-09-20"))
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("INSERT INTO checkins (habit_id, day) VALUES (?, ?)", (hid, "2026-09-20"))
