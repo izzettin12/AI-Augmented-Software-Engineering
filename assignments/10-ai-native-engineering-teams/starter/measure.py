@@ -133,6 +133,9 @@ def main() -> None:
         )
     lines += [
         "",
+        "Latency and token counts are measured. Local (ollama/*) costs are ESTIMATES: real",
+        "token usage priced at the hosted tier in gateway_app.PRICE_AS.",
+        "",
         f"- Routed policy, 20 requests (10 easy + 10 hard): **${routed:.6f}**",
         f"- Always-strong, same 20 requests: **${always_strong:.6f}**",
         f"- Saving from routing: **{saving:.1f}%**",

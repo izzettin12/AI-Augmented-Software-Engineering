@@ -4,16 +4,19 @@ Two LLM tasks go through one gateway (`call_model`) built on **LiteLLM**:
 
 | Task | Route | Default model | Cost |
 |---|---|---|---|
-| easy: sentiment | `EASY_MODEL` | `ollama/llama3.2:3b` (local) | $0 |
-| hard: bug explanation | `HARD_MODEL` | `gemini/gemini-2.5-flash` (hosted) | LiteLLM price map ($0.30 / $2.50 per 1M in/out tokens) |
-| any primary failure | `FALLBACK_MODEL` | `ollama/llama3.1:8b` (local) | $0 |
+| easy: sentiment | `EASY_MODEL` | `ollama/llama3.2:3b` (local) | $0 to run; estimated at Gemini 2.5 Flash-Lite list price ($0.10 / $0.40 per 1M in/out tokens) |
+| hard: bug explanation | `HARD_MODEL` | `ollama/llama3.1:8b` (local) | $0 to run; estimated at Gemini 2.5 Flash list price ($0.30 / $2.50 per 1M) |
+| any primary failure | `FALLBACK_MODEL` | `ollama/llama3.2:3b` (local) | as above |
+
+Any LiteLLM model id works. For example, `HARD_MODEL=gemini/gemini-2.5-flash` with `GEMINI_API_KEY` set uses
+the hosted model and its real price.
 
 Every model id comes from an env var, so keys are **never** in code.
 
 ## Prerequisites
 - Python 3.10+
 - [Ollama](https://ollama.com), then: `ollama pull llama3.2:3b` and `ollama pull llama3.1:8b`
-- A Gemini API key (free from [Google AI Studio](https://aistudio.google.com/apikey); works with the student account)
+- Optional: a Gemini API key, only if you point a route at a `gemini/...` model
 
 ## Install
 ```bash
@@ -22,11 +25,10 @@ pip install -r requirements.txt
 
 ## Configure (Windows PowerShell shown; use `export` on mac/Linux)
 ```powershell
-$env:GEMINI_API_KEY = "<your key>"
-# optional overrides:
+# all optional, these are the defaults:
 $env:EASY_MODEL = "ollama/llama3.2:3b"
-$env:HARD_MODEL = "gemini/gemini-2.5-flash"
-$env:FALLBACK_MODEL = "ollama/llama3.1:8b"
+$env:HARD_MODEL = "ollama/llama3.1:8b"
+$env:FALLBACK_MODEL = "ollama/llama3.2:3b"
 ```
 
 ## Run
@@ -39,8 +41,8 @@ pytest                  # routing + fallback tests (LiteLLM mocked, no keys need
 ### Try the fallback by hand
 Point the hard route at a model that will fail, and watch it fall back:
 ```powershell
-$env:HARD_MODEL = "gemini/does-not-exist"; python gateway_app.py
-# [gateway] primary failed (...); falling back to ollama/llama3.1:8b
+$env:HARD_MODEL = "ollama/does-not-exist"; python gateway_app.py
+# [gateway] primary failed (...); falling back to ollama/llama3.2:3b
 ```
 
 ## Routing rules

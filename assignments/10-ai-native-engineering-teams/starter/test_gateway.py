@@ -22,7 +22,7 @@ def calls(monkeypatch):
         return FakeResp(f"reply from {model}")
 
     monkeypatch.setattr(gw, "_completion", fake_completion)
-    monkeypatch.setattr(gw, "_cost", lambda model, resp: 0.0 if model.startswith("ollama/") else 0.001)
+    monkeypatch.setattr(gw, "_cost", lambda model, resp: 0.001 if model == gw.HARD_MODEL else 0.0)
     return log, plan
 
 
@@ -72,8 +72,15 @@ def test_failing_fallback_model_as_primary_does_not_retry_itself(calls, monkeypa
     assert log == [gw.FALLBACK_MODEL]
 
 
-def test_local_models_cost_zero():
-    assert gw._cost("ollama/llama3.2:3b", object()) == 0.0
+def test_unmapped_local_model_costs_zero():
+    assert gw._cost("ollama/some-other-model", object()) == 0.0
+
+
+def test_local_model_priced_at_reference_tier():
+    resp = {"usage": {"prompt_tokens": 1_000_000, "completion_tokens": 1_000_000}}
+    small = gw._cost("ollama/llama3.2:3b", resp)  # flash-lite: $0.10 in + $0.40 out
+    big = gw._cost("ollama/llama3.1:8b", resp)  # flash: $0.30 in + $2.50 out
+    assert round(small, 2) == 0.50 and round(big, 2) == 2.80 and big > small
 
 
 def test_hosted_cost_uses_litellm_price_map():

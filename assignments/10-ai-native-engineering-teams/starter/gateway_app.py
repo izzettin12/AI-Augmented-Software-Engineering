@@ -4,9 +4,17 @@ Two LLM tasks of different difficulty, both routed through ONE gateway function
 (`call_model`) so models can be swapped, logged, priced and failed-over in one place.
 
 Default setup (configurable with env vars, never hardcode keys):
-    EASY_MODEL     = ollama/llama3.2:3b         local, $0, fast enough for sentiment
-    HARD_MODEL     = gemini/gemini-2.5-flash    hosted, stronger, priced per token
-    FALLBACK_MODEL = ollama/llama3.1:8b         local, used if the primary errors
+    EASY_MODEL     = ollama/llama3.2:3b    small local model, fast enough for sentiment
+    HARD_MODEL     = ollama/llama3.1:8b    bigger local model for reasoning
+    FALLBACK_MODEL = ollama/llama3.2:3b    used if the primary errors
+
+Any LiteLLM model id works, e.g. HARD_MODEL=gemini/gemini-2.5-flash with GEMINI_API_KEY set.
+
+Cost: hosted models are priced from their real token usage with LiteLLM's price map.
+Local models cost $0 to run, so each local model is also given an ESTIMATED cost: its
+real token usage priced at a comparable hosted tier (PRICE_AS below). This answers
+"what would this traffic cost if served by a provider?" and keeps the routing
+comparison meaningful.
 
 Setup:
     pip install -r requirements.txt
@@ -25,8 +33,15 @@ from dataclasses import dataclass, field
 import litellm
 
 EASY_MODEL = os.environ.get("EASY_MODEL", "ollama/llama3.2:3b")
-HARD_MODEL = os.environ.get("HARD_MODEL", "gemini/gemini-2.5-flash")
-FALLBACK_MODEL = os.environ.get("FALLBACK_MODEL", "ollama/llama3.1:8b")
+HARD_MODEL = os.environ.get("HARD_MODEL", "ollama/llama3.1:8b")
+FALLBACK_MODEL = os.environ.get("FALLBACK_MODEL", "ollama/llama3.2:3b")
+MAX_TOKENS = int(os.environ.get("LLM_MAX_TOKENS", "300"))
+
+# Local model -> hosted model whose list price is used to estimate its cost.
+PRICE_AS = {
+    "ollama/llama3.2:3b": "gemini/gemini-2.5-flash-lite",  # small/cheap tier
+    "ollama/llama3.1:8b": "gemini/gemini-2.5-flash",  # stronger tier
+}
 TIMEOUT_SECONDS = float(os.environ.get("LLM_TIMEOUT", "60"))
 
 # Routing table: task name -> primary model. One place to change policy.
@@ -54,16 +69,28 @@ def _completion(model: str, prompt: str):
         messages=[{"role": "user", "content": prompt}],
         timeout=TIMEOUT_SECONDS,
         temperature=0,
+        max_tokens=MAX_TOKENS,
     )
 
 
 def _cost(model: str, resp) -> float:
-    """Cost from LiteLLM's provider price map. Local (ollama/*) models cost $0."""
-    if model.startswith("ollama/"):
-        return 0.0
+    """USD cost of one response. Hosted: LiteLLM price map on real usage. Local
+    (ollama/*): real usage priced at its PRICE_AS hosted tier (an estimate; $0 if the
+    local model has no PRICE_AS entry)."""
     try:
+        if model.startswith("ollama/"):
+            ref = PRICE_AS.get(model)
+            if ref is None:
+                return 0.0
+            usage = resp["usage"]
+            prompt_cost, completion_cost = litellm.cost_per_token(
+                model=ref,
+                prompt_tokens=usage["prompt_tokens"],
+                completion_tokens=usage["completion_tokens"],
+            )
+            return float(prompt_cost + completion_cost)
         return float(litellm.completion_cost(completion_response=resp) or 0.0)
-    except Exception:  # noqa: BLE001  (unknown model in the price map)
+    except Exception:  # noqa: BLE001  (unknown model in the price map, missing usage)
         return 0.0
 
 
