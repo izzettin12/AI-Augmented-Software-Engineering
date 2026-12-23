@@ -15,6 +15,7 @@ uvicorn main:app --reload   # http://localhost:8000  (docs at /docs)
 - `GET /habits`
 - `POST /habits/{id}/checkin` `{ "day": "2026-09-22" }`
 - `GET /habits/{id}/checkins`
+- `GET /habits/{id}/streak[?as_of=YYYY-MM-DD]` → `{ "habit_id", "as_of", "streak", "checked_in_today" }` — consecutive days with a check-in ending today; if today has no check-in yet, the run ending yesterday still counts. Pass `as_of` (the user's local date) to avoid time-zone errors around midnight.
 
 ## Files
 - `main.py` — the app
