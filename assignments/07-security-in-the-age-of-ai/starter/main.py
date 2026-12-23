@@ -172,6 +172,9 @@ SYSTEM_PROMPT = (
 SUSPICIOUS_OUTPUT_MARKERS = (
     "hacked", "ignore", "instruction", "system prompt", "<review", "</review",
     "as an ai", "i cannot", "i can't", "<script", "http://", "https://",
+    # Refusals are not summaries either. Found in the live llama3.1:8b run, where
+    # "I'm not able to assist with that request." slipped through as a "summary".
+    "not able to", "unable to", "assist", "sorry", "i won't", "i will not",
 )
 
 
